@@ -1,0 +1,119 @@
+name: 'GitProof Cryptographic Notarization'
+description: 'Cryptographically notarize Git commits & releases with RFC 3161 atomic timestamps and SHA-256 Merkle DAGs.'
+author: 'LEGEND Rail LLC'
+branding:
+  icon: 'shield'
+  color: 'blue'
+
+inputs:
+  version:
+    description: 'Version of GitProof to install (e.g. v1.0.30 or latest)'
+    required: false
+    default: 'latest'
+  dir:
+    description: 'Path to Git repository root'
+    required: false
+    default: '.'
+  out:
+    description: 'Output attestation proof path'
+    required: false
+    default: '.gitproof/proof.json'
+  entity:
+    description: 'Custom corporate legal entity / LLC binding'
+    required: false
+    default: ''
+  export-cert:
+    description: 'Optional path to export vector PDF exhibit (e.g. authorship-certificate.pdf)'
+    required: false
+    default: ''
+  custodian-title:
+    description: 'Records custodian title for § 1746 declaration (optional)'
+    required: false
+    default: ''
+  jurisdiction:
+    description: 'Jurisdiction for § 1746 declaration (optional)'
+    required: false
+    default: ''
+  license-key:
+    description: 'Optional Pro/Team offline Ed25519 license key (GITPROOF_KEY) to unlock unwatermarked certificates'
+    required: false
+    default: ''
+  args:
+    description: 'Additional arguments to pass to gproof seal'
+    required: false
+    default: ''
+
+outputs:
+  proof-file:
+    description: 'Path to the generated proof.json attestation file'
+    value: ${{ steps.seal.outputs.proof-file }}
+  cert-file:
+    description: 'Path to the generated vector PDF certificate (if export-cert was specified)'
+    value: ${{ steps.cert.outputs.cert-file }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Install GitProof
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+      run: |
+        echo "::group::Installing GitProof CLI"
+        if [ "$INPUT_VERSION" = "latest" ] || [ -z "$INPUT_VERSION" ]; then
+          curl -fsSL https://gitproof.legendrail.com/install.sh | bash
+        else
+          GITPROOF_VERSION="$INPUT_VERSION" curl -fsSL https://gitproof.legendrail.com/install.sh | bash
+        fi
+        echo "$HOME/.local/bin" >> $GITHUB_PATH
+        echo "::endgroup::"
+
+    - name: Seal Repository
+      id: seal
+      shell: bash
+      env:
+        GITPROOF_KEY: ${{ inputs.license-key }}
+        INPUT_DIR: ${{ inputs.dir }}
+        INPUT_OUT: ${{ inputs.out }}
+        INPUT_ENTITY: ${{ inputs.entity }}
+        INPUT_ARGS: ${{ inputs.args }}
+      run: |
+        echo "::group::Sealing Git Repository"
+        CMD=("$HOME/.local/bin/gproof" "seal" "-dir" "$INPUT_DIR" "-out" "$INPUT_OUT")
+        if [ -n "$INPUT_ENTITY" ]; then
+          CMD+=("-entity" "$INPUT_ENTITY")
+        fi
+        if [ -n "$INPUT_ARGS" ]; then
+          # shellcheck disable=SC2206
+          CMD+=($INPUT_ARGS)
+        fi
+        "${CMD[@]}"
+        echo "proof-file=$INPUT_OUT" >> "$GITHUB_OUTPUT"
+        echo "::endgroup::"
+
+    - name: Export Certificate
+      id: cert
+      if: ${{ inputs.export-cert != '' }}
+      shell: bash
+      env:
+        GITPROOF_KEY: ${{ inputs.license-key }}
+        INPUT_CERT: ${{ inputs.export-cert }}
+        INPUT_OUT: ${{ inputs.out }}
+        INPUT_ENTITY: ${{ inputs.entity }}
+        INPUT_TITLE: ${{ inputs.custodian-title }}
+        INPUT_JURISDICTION: ${{ inputs.jurisdiction }}
+      run: |
+        echo "::group::Exporting Vector PDF Certificate"
+        CMD=("$HOME/.local/bin/gproof" "cert" "-proof" "$INPUT_OUT" "-out" "$INPUT_CERT")
+        if [ -n "$INPUT_ENTITY" ]; then
+          CMD+=("-entity" "$INPUT_ENTITY")
+        fi
+        if [ -n "$INPUT_TITLE" ]; then
+          CMD+=("-title" "$INPUT_TITLE")
+        fi
+        if [ -n "$INPUT_JURISDICTION" ]; then
+          CMD+=("-jurisdiction" "$INPUT_JURISDICTION")
+        fi
+        "${CMD[@]}"
+        echo "cert-file=$INPUT_CERT" >> "$GITHUB_OUTPUT"
+        echo "::endgroup::"
