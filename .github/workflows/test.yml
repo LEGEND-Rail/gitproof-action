@@ -4,9 +4,11 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
-  test-seal:
+  test-seal-hosted:
+    name: Seal & Verify (Hosted Linux)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,4 +23,23 @@ jobs:
       - name: Verify Output Exists
         run: |
           test -f .gitproof/test-proof.json
-          echo "Verified test-proof.json successfully created"
+          echo "Verified test-proof.json successfully created on hosted Linux"
+
+  test-seal-fc-compose:
+    name: Seal & Verify (Ephemeral fc-compose Firecracker MicroVM)
+    runs-on: [self-hosted, gitproof-ci]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Test Community Seal on Read-Only Rootfs Firecracker Guest
+        uses: ./
+        with:
+          out: '.gitproof/test-proof.json'
+
+      - name: Verify Output & Ephemeral Isolation
+        run: |
+          test -f .gitproof/test-proof.json
+          test ! -e "$HOME/.aws/credentials"
+          echo "Verified test-proof.json inside ephemeral fc-compose Firecracker microVM"
