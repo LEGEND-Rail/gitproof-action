@@ -60,12 +60,18 @@ runs:
         INPUT_VERSION: ${{ inputs.version }}
       run: |
         echo "::group::Installing GitProof CLI"
+        mkdir -p "$HOME/.local/bin"
+        INSTALL_SCRIPT="$(mktemp)"
+        curl -fsSL https://gitproof.legendrail.com/install.sh \
+          | sed 's|^INSTALL_DIR="/usr/local/bin"|INSTALL_DIR="${GITPROOF_INSTALL_DIR:-/usr/local/bin}"|' \
+          > "$INSTALL_SCRIPT"
         if [ "$INPUT_VERSION" = "latest" ] || [ -z "$INPUT_VERSION" ]; then
-          curl -fsSL https://gitproof.legendrail.com/install.sh | bash
+          GITPROOF_INSTALL_DIR="$HOME/.local/bin" bash "$INSTALL_SCRIPT"
         else
-          GITPROOF_VERSION="$INPUT_VERSION" curl -fsSL https://gitproof.legendrail.com/install.sh | bash
+          GITPROOF_VERSION="$INPUT_VERSION" GITPROOF_INSTALL_DIR="$HOME/.local/bin" bash "$INSTALL_SCRIPT"
         fi
-        echo "$HOME/.local/bin" >> $GITHUB_PATH
+        rm -f "$INSTALL_SCRIPT"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
         echo "::endgroup::"
 
     - name: Seal Repository
@@ -79,7 +85,8 @@ runs:
         INPUT_ARGS: ${{ inputs.args }}
       run: |
         echo "::group::Sealing Git Repository"
-        CMD=("$HOME/.local/bin/gproof" "seal" "-dir" "$INPUT_DIR" "-out" "$INPUT_OUT")
+        GPROOF_BIN="$(command -v gproof || echo "$HOME/.local/bin/gproof")"
+        CMD=("$GPROOF_BIN" "seal" "-dir" "$INPUT_DIR" "-out" "$INPUT_OUT")
         if [ -n "$INPUT_ENTITY" ]; then
           CMD+=("-entity" "$INPUT_ENTITY")
         fi
@@ -104,7 +111,8 @@ runs:
         INPUT_JURISDICTION: ${{ inputs.jurisdiction }}
       run: |
         echo "::group::Exporting Vector PDF Certificate"
-        CMD=("$HOME/.local/bin/gproof" "cert" "-proof" "$INPUT_OUT" "-out" "$INPUT_CERT")
+        GPROOF_BIN="$(command -v gproof || echo "$HOME/.local/bin/gproof")"
+        CMD=("$GPROOF_BIN" "cert" "-proof" "$INPUT_OUT" "-out" "$INPUT_CERT")
         if [ -n "$INPUT_ENTITY" ]; then
           CMD+=("-entity" "$INPUT_ENTITY")
         fi
