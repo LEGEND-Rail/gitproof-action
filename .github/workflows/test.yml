@@ -9,7 +9,7 @@ on:
 jobs:
   test-seal-hosted:
     name: Seal & Verify (Hosted Linux)
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.FC_RUNNER_MODE == 'aws-spot' && '["self-hosted","fc-aws-spot"]' || vars.FC_RUNNER_MODE == 'local-fc' && '["self-hosted","fc-local"]' || '["ubuntu-24.04"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,7 +27,7 @@ jobs:
 
   test-seal-fc-compose:
     name: Seal & Verify (Ephemeral Alpine 3.21 fc-compose Firecracker /dev/kvm MicroVM)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.FC_RUNNER_MODE == 'aws-spot' && '["self-hosted","fc-aws-spot"]' || vars.FC_RUNNER_MODE == 'local-fc' && '["self-hosted","fc-local"]' || '["ubuntu-24.04"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
