@@ -6,6 +6,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+  pull-requests: write
+
 jobs:
   test-seal-hosted:
     name: Seal & Verify (Hosted Linux)
@@ -19,6 +23,7 @@ jobs:
         uses: ./
         with:
           out: '.gitproof/test-proof.json'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Verify Output Exists
         run: |
