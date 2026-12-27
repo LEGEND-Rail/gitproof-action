@@ -31,8 +31,10 @@ jobs:
         with:
           fetch-depth: 0 # Full Git history recommended
 
-      - name: Seal Release
+      - name: Seal Release & Stamp PR
         uses: LEGEND-Rail/gitproof-action@v1
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }} # Optional: posts 1-line seal stamp on pull requests
 ```
 
 This generates an immutable `.gitproof/proof.json` attestation and dynamic SVG status badge.
@@ -87,6 +89,8 @@ jobs:
 | `custodian-title` | No | `""` | Printed title for custodian declaration |
 | `jurisdiction` | No | `""` | Jurisdiction / location for declaration |
 | `license-key` | No | `""` | Pro/Team offline Ed25519 token (`GITPROOF_KEY`) |
+| `pr-comment` | No | `'true'` | Post or update one-line seal stamp (`sealed <UTC> · root <short-root>`) on pull requests |
+| `github-token` | No | `""` | `GITHUB_TOKEN` with `pull-requests:write` for PR seal comments |
 | `args` | No | `""` | Additional raw arguments passed to `gproof seal` |
 
 ---
@@ -97,6 +101,7 @@ jobs:
 | :--- | :--- |
 | `proof-file` | Path to the generated `.gitproof/proof.json` file |
 | `cert-file` | Path to the exported PDF certificate (if `export-cert` was set) |
+| `stamp` | One-line cryptographic seal stamp (`sealed <UTC> · root <short-root>`) |
 
 ---
 

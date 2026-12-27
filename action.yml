@@ -38,6 +38,14 @@ inputs:
     description: 'Optional Pro/Team offline Ed25519 license key (GITPROOF_KEY) to unlock unwatermarked certificates'
     required: false
     default: ''
+  pr-comment:
+    description: 'Post or update a one-line cryptographic seal stamp on pull requests when github-token is set'
+    required: false
+    default: 'true'
+  github-token:
+    description: 'Optional GITHUB_TOKEN (pull-requests:write) to post or update a one-line PR seal stamp'
+    required: false
+    default: ''
   args:
     description: 'Additional arguments to pass to gproof seal'
     required: false
@@ -50,6 +58,9 @@ outputs:
   cert-file:
     description: 'Path to the generated vector PDF certificate (if export-cert was specified)'
     value: ${{ steps.cert.outputs.cert-file }}
+  stamp:
+    description: 'One-line cryptographic seal stamp (sealed <UTC> · root <short-root>)'
+    value: ${{ steps.stamp.outputs.stamp }}
 
 runs:
   using: 'composite'
@@ -97,6 +108,47 @@ runs:
         "${CMD[@]}"
         echo "proof-file=$INPUT_OUT" >> "$GITHUB_OUTPUT"
         echo "::endgroup::"
+
+    - name: Emit One-Line Seal Stamp
+      id: stamp
+      shell: bash
+      env:
+        INPUT_OUT: ${{ inputs.out }}
+        INPUT_PR_COMMENT: ${{ inputs.pr-comment }}
+        INPUT_GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        if [ ! -f "$INPUT_OUT" ]; then
+          exit 0
+        fi
+        GPROOF_BIN="$(command -v gproof || echo "$HOME/.local/bin/gproof")"
+        STAMP_LINE="$("$GPROOF_BIN" flex --stamp --proof "$INPUT_OUT" 2>/dev/null || true)"
+        if [ -z "$STAMP_LINE" ] && command -v jq >/dev/null 2>&1; then
+          STAMP_LINE="$(jq -r 'if (.merkle_root // "") != "" and ((.tsa_timestamp // .timestamp_utc // "") != "") then "sealed " + ((.tsa_timestamp // .timestamp_utc) | sub("T";" ") | sub("\\.[0-9]+Z$";" UTC") | sub("Z$";" UTC")) + " · root " + (.merkle_root[0:12]) else empty end' "$INPUT_OUT" 2>/dev/null || true)"
+        fi
+        if [ -z "$STAMP_LINE" ]; then
+          exit 0
+        fi
+        echo "stamp=$STAMP_LINE" >> "$GITHUB_OUTPUT"
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          printf '%s\n' "$STAMP_LINE" >> "$GITHUB_STEP_SUMMARY"
+        fi
+        if [ "$INPUT_PR_COMMENT" = "true" ] && [ -n "$INPUT_GH_TOKEN" ] && [ -f "${GITHUB_EVENT_PATH:-}" ] && command -v jq >/dev/null 2>&1; then
+          PR_NUM="$(jq -r '.pull_request.number // empty' "$GITHUB_EVENT_PATH" 2>/dev/null || true)"
+          if [ -n "$PR_NUM" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
+            MARKER="<!-- gitproof-seal-stamp -->"
+            BODY="$(jq -nc --arg b "${MARKER}"$'\n'"${STAMP_LINE}" '{body: $b}')"
+            EXISTING_ID="$(curl -fsSL -H "Authorization: Bearer $INPUT_GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues/${PR_NUM}/comments?per_page=100" \
+              | jq -r --arg m "$MARKER" '.[] | select(.body | contains($m)) | .id' | head -n 1 || true)"
+            if [ -n "$EXISTING_ID" ]; then
+              curl -fsSL -X PATCH -H "Authorization: Bearer $INPUT_GH_TOKEN" -H "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues/comments/${EXISTING_ID}" -d "$BODY" >/dev/null
+            else
+              curl -fsSL -X POST -H "Authorization: Bearer $INPUT_GH_TOKEN" -H "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/${GITHUB_REPOSITORY}/issues/${PR_NUM}/comments" -d "$BODY" >/dev/null
+            fi
+          fi
+        fi
 
     - name: Export Certificate
       id: cert
