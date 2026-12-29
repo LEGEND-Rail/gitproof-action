@@ -22,6 +22,9 @@ on:
   push:
     tags: ['v*']
     branches: [main]
+  pull_request:
+
+permissions: { contents: read, pull-requests: write }
 
 jobs:
   notarize:
@@ -37,7 +40,16 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }} # Optional: posts 1-line seal stamp on pull requests
 ```
 
-This generates an immutable `.gitproof/proof.json` attestation and dynamic SVG status badge.
+This writes a signed `.gitproof/proof.json` and a one-line stamp in the job summary.
+
+![Isometric walled yard with four sheds in a row: install, seal, stamp and certificate, with bridges to the website, the timestamp authority and the pull request](docs/architecture/diagrams/gitproof-action-runner-yard.jpg)
+
+The green platform is your own GitHub runner. The checked-out source code stays there.
+Shed 1 gets the program `gproof` from the GitProof website.
+Shed 2 makes the hashes on the runner. One hash goes to the timestamp authority and a signed token comes back. The result is `proof.json`.
+Shed 3 writes a one-line stamp into the job summary. With a token, and on a pull request event, it also creates or updates one comment.
+Shed 4 is optional: it makes a PDF certificate when `export-cert` is set.
+A licence key is optional. Sheds 2 and 4 use it; with it the certificate has no watermark.
 
 ---
 
