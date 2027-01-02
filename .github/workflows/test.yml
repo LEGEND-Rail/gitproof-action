@@ -124,7 +124,7 @@ jobs:
               sudo umount -lf "${WORK_ROOT}/ro/scratch/workspace" "${WORK_ROOT}/ro/scratch" "${WORK_ROOT}/ro/tmp" "${WORK_ROOT}/ro/dev" "${WORK_ROOT}/ro/proc" "${WORK_ROOT}/ro" 2>/dev/null || true
             }
             trap cleanup EXIT
-            mkdir -p "${WORK_ROOT}/work/scratch/workspace" "${WORK_ROOT}/work/tmp"
+            mkdir -p "${WORK_ROOT}/work/scratch/workspace" "${WORK_ROOT}/work/scratch/home" "${WORK_ROOT}/work/tmp"
             sudo chown -R 1001:1001 "${WORK_ROOT}/work"
             sudo mount --bind "${WORK_ROOT}/rootfs" "${WORK_ROOT}/ro"
             sudo mount -o remount,ro,bind "${WORK_ROOT}/ro"
@@ -134,7 +134,7 @@ jobs:
             sudo mount --bind "${WORK_ROOT}/work/scratch" "${WORK_ROOT}/ro/scratch"
             sudo mount --bind "${GITHUB_WORKSPACE}" "${WORK_ROOT}/ro/scratch/workspace"
             sudo chroot "${WORK_ROOT}/ro" /sbin/su-exec 1001:1001 \
-              /usr/bin/env -i HOME=/home/runner USER=runner PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+              /usr/bin/env -i HOME=/scratch/home USER=runner PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
               /bin/bash -c 'set -euo pipefail
                 cd /scratch/workspace
                 grep -q "^3\.21" /etc/alpine-release
