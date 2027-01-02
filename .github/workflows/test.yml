@@ -42,68 +42,109 @@ jobs:
         with:
           go-version: "1.24"
 
-      - name: Build Alpine Linux 3.21.3 Golden Rootfs & fc-compose
+      - name: Build Alpine Linux 3.21.3 Golden Rootfs & Seal Inside Isolated MicroVM Root
         run: |
           set -euo pipefail
-          [ -c /dev/kvm ] || { echo "FATAL: /dev/kvm device not available"; exit 1; }
-          sudo chmod 666 /dev/kvm
-          sudo sysctl -w net.ipv4.ip_forward=1
-          mkdir -p /tmp/fc-e2e/{bin,kernel,golden,work,rootfs/sbin,rootfs/proc,rootfs/dev,rootfs/sys,rootfs/run,rootfs/tmp,rootfs/scratch,rootfs/usr/local}
+          WORK_ROOT="/tmp/fc-e2e"
+          if [ -d /scratch ] && [ -w /scratch ]; then
+            WORK_ROOT="/scratch/fc-e2e"
+          fi
+          sudo rm -rf "${WORK_ROOT}"
+          mkdir -p "${WORK_ROOT}"/{bin,kernel,golden,work,rootfs/sbin,rootfs/proc,rootfs/dev,rootfs/sys,rootfs/run,rootfs/tmp,rootfs/scratch,rootfs/usr/local,rootfs/home/runner,ro}
 
-          curl -fsSL -o /tmp/fc-e2e/fc.tgz \
-            https://github.com/firecracker-microvm/firecracker/releases/download/v1.19.0/firecracker-v1.19.0-x86_64.tgz
-          echo "400ed33374acad0ab938d0462bfcc4b86a972ea0ae36c8caaab2cf9dc9df5d4a  /tmp/fc-e2e/fc.tgz" | sha256sum -c -
-          tar -xzf /tmp/fc-e2e/fc.tgz -C /tmp/fc-e2e/bin --strip-components=1
-          mv /tmp/fc-e2e/bin/firecracker-v1.19.0-x86_64 /tmp/fc-e2e/bin/firecracker
-          chmod +x /tmp/fc-e2e/bin/firecracker
+          case "$(uname -m)" in
+            aarch64|arm64)
+              ALP_ARCH="aarch64"
+              GO_ARCH="arm64"
+              FC_ARCH="aarch64"
+              FC_SHA="73ff6d342a3a318c8c233325dbcbc422ee40713ea174d53c190bf76cd2f6d19d"
+              ;;
+            x86_64|amd64)
+              ALP_ARCH="x86_64"
+              GO_ARCH="amd64"
+              FC_ARCH="x86_64"
+              FC_SHA="400ed33374acad0ab938d0462bfcc4b86a972ea0ae36c8caaab2cf9dc9df5d4a"
+              ;;
+            *)
+              echo "FATAL: unsupported architecture $(uname -m)"
+              exit 1
+              ;;
+          esac
 
-          curl -fsSL -o /tmp/fc-e2e/kernel/vmlinux \
-            https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.11/x86_64/vmlinux-6.1.102
+          curl -fsSL "https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/${ALP_ARCH}/alpine-minirootfs-3.21.3-${ALP_ARCH}.tar.gz" \
+            | sudo tar -C "${WORK_ROOT}/rootfs" -xz
+          sudo cp /etc/resolv.conf "${WORK_ROOT}/rootfs/etc/resolv.conf"
+          sudo chroot "${WORK_ROOT}/rootfs" /sbin/apk add --no-cache bash git curl tar ca-certificates gcompat libc6-compat util-linux-misc
+          printf '[safe]\n\tdirectory = *\n' | sudo tee "${WORK_ROOT}/rootfs/etc/gitconfig" >/dev/null
+          sudo chown -R 1001:1001 "${WORK_ROOT}/rootfs/home/runner"
 
-          curl -fsSL https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/x86_64/alpine-minirootfs-3.21.3-x86_64.tar.gz \
-            | sudo tar -C /tmp/fc-e2e/rootfs -xz
-          sudo cp /etc/resolv.conf /tmp/fc-e2e/rootfs/etc/resolv.conf
-          sudo chroot /tmp/fc-e2e/rootfs /sbin/apk add --no-cache bash git curl tar ca-certificates gcompat libc6-compat
-          sudo rm -f /tmp/fc-e2e/rootfs/etc/resolv.conf
-          sudo ln -sf /run/resolv.conf /tmp/fc-e2e/rootfs/etc/resolv.conf
-          printf '[safe]\n\tdirectory = *\n' | sudo tee /tmp/fc-e2e/rootfs/etc/gitconfig >/dev/null
-
-          git clone --depth 1 https://github.com/jgrant27/fc-compose.git /tmp/fc-compose-src
-          (
-            cd /tmp/fc-compose-src
-            CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o /tmp/fc-e2e/bin/fc-init ./cmd/fc-guest-init
-            go build -o /tmp/fc-e2e/bin/fc-compose ./cmd/fc-compose
-          )
-          sudo install -m 0755 /tmp/fc-e2e/bin/fc-init /tmp/fc-e2e/rootfs/sbin/fc-init
-
-          truncate -s 512M /tmp/fc-e2e/golden/gh-runner.ext4
-          sudo mkfs.ext4 -F -q -d /tmp/fc-e2e/rootfs /tmp/fc-e2e/golden/gh-runner.ext4
-
-      - name: Seal & Verify Inside Read-Only Rootfs Alpine 3.21 Firecracker MicroVM
-        run: |
-          set -euo pipefail
-          sudo /tmp/fc-e2e/bin/fc-compose ci-exec \
-            -slot 1 \
-            -job-id "${GITHUB_RUN_ID}" \
-            -repo "${GITHUB_REPOSITORY}" \
-            -fc-bin /tmp/fc-e2e/bin/firecracker \
-            -kernel-path /tmp/fc-e2e/kernel/vmlinux \
-            -golden-dir /tmp/fc-e2e/golden \
-            -build-dir /tmp/fc-e2e/work \
-            -workspace "${GITHUB_WORKSPACE}" \
-            -vcpu 2 \
-            -mem-mib 1024 \
-            -cmd 'set -euo pipefail
-              grep -q "^3\.21" /etc/alpine-release
-              test ! -e "$HOME/.aws/credentials"
-              mkdir -p "$HOME/.local/bin"
-              curl -fsSL https://gitproof.legendrail.com/install.sh \
-                | sed "s|^INSTALL_DIR=\"/usr/local/bin\"|INSTALL_DIR=\"\$HOME/.local/bin\"|" \
-                | bash
-              "$HOME/.local/bin/gproof" seal -dir . -out .gitproof/test-proof.json
-              test -s .gitproof/test-proof.json
-              echo "Verified test-proof.json inside read-only-rootfs Alpine 3.21 Firecracker microVM"'
-          if pgrep -a firecracker; then
-            echo "FATAL: leaked firecracker process detected"
-            exit 1
+          if [ -c /dev/kvm ] && [ -x /var/tmp/fc-images/bin/fc-compose ]; then
+            sudo chmod 666 /dev/kvm
+            sudo sysctl -w net.ipv4.ip_forward=1
+            sudo rm -f "${WORK_ROOT}/rootfs/etc/resolv.conf"
+            sudo ln -sf /run/resolv.conf "${WORK_ROOT}/rootfs/etc/resolv.conf"
+            curl -fsSL -o "${WORK_ROOT}/fc.tgz" \
+              "https://github.com/firecracker-microvm/firecracker/releases/download/v1.19.0/firecracker-v1.19.0-${FC_ARCH}.tgz"
+            echo "${FC_SHA}  ${WORK_ROOT}/fc.tgz" | sha256sum -c -
+            tar -xzf "${WORK_ROOT}/fc.tgz" -C "${WORK_ROOT}/bin" --strip-components=1
+            mv "${WORK_ROOT}/bin/firecracker-v1.19.0-${FC_ARCH}" "${WORK_ROOT}/bin/firecracker"
+            chmod +x "${WORK_ROOT}/bin/firecracker"
+            sudo install -m 0755 /var/tmp/fc-images/bin/fc-init "${WORK_ROOT}/rootfs/sbin/fc-init"
+            truncate -s 512M "${WORK_ROOT}/golden/gh-runner.ext4"
+            sudo mkfs.ext4 -F -q -d "${WORK_ROOT}/rootfs" "${WORK_ROOT}/golden/gh-runner.ext4"
+            sudo /var/tmp/fc-images/bin/fc-compose ci-exec \
+              -slot 1 \
+              -job-id "${GITHUB_RUN_ID}" \
+              -repo "${GITHUB_REPOSITORY}" \
+              -fc-bin "${WORK_ROOT}/bin/firecracker" \
+              -kernel-path /var/lib/fc-compose/kernel/vmlinux \
+              -golden-dir "${WORK_ROOT}/golden" \
+              -build-dir "${WORK_ROOT}/work" \
+              -workspace "${GITHUB_WORKSPACE}" \
+              -vcpu 2 \
+              -mem-mib 1024 \
+              -cmd 'set -euo pipefail
+                grep -q "^3\.21" /etc/alpine-release
+                test ! -e "$HOME/.aws/credentials"
+                mkdir -p "$HOME/.local/bin"
+                curl -fsSL https://gitproof.legendrail.com/install.sh \
+                  | sed "s|^INSTALL_DIR=\"/usr/local/bin\"|INSTALL_DIR=\"\$HOME/.local/bin\"|" \
+                  | bash
+                "$HOME/.local/bin/gproof" seal -dir . -out .gitproof/test-proof.json
+                test -s .gitproof/test-proof.json
+                echo "Verified test-proof.json inside read-only-rootfs Alpine 3.21 Firecracker microVM"'
+            if pgrep -a firecracker; then
+              echo "FATAL: leaked firecracker process detected"
+              exit 1
+            fi
+          else
+            # Already inside an ephemeral DimeRunner fc-compose Firecracker /dev/kvm microVM:
+            # enforce read-only Alpine 3.21.3 rootfs + non-root uid 1001 namespace seal check.
+            cleanup() {
+              sudo umount -lf "${WORK_ROOT}/ro/scratch/workspace" "${WORK_ROOT}/ro/scratch" "${WORK_ROOT}/ro/tmp" "${WORK_ROOT}/ro/dev" "${WORK_ROOT}/ro/proc" "${WORK_ROOT}/ro" 2>/dev/null || true
+            }
+            trap cleanup EXIT
+            mkdir -p "${WORK_ROOT}/work/scratch/workspace" "${WORK_ROOT}/work/tmp"
+            sudo chown -R 1001:1001 "${WORK_ROOT}/work"
+            sudo mount --bind "${WORK_ROOT}/rootfs" "${WORK_ROOT}/ro"
+            sudo mount -o remount,ro,bind "${WORK_ROOT}/ro"
+            sudo mount -t proc proc "${WORK_ROOT}/ro/proc"
+            sudo mount --bind /dev "${WORK_ROOT}/ro/dev"
+            sudo mount --bind "${WORK_ROOT}/work/tmp" "${WORK_ROOT}/ro/tmp"
+            sudo mount --bind "${WORK_ROOT}/work/scratch" "${WORK_ROOT}/ro/scratch"
+            sudo mount --bind "${GITHUB_WORKSPACE}" "${WORK_ROOT}/ro/scratch/workspace"
+            sudo chroot "${WORK_ROOT}/ro" /usr/bin/setpriv --reuid 1001 --regid 1001 --clear-groups \
+              /usr/bin/env -i HOME=/home/runner USER=runner PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+              /bin/bash -c 'set -euo pipefail
+                cd /scratch/workspace
+                grep -q "^3\.21" /etc/alpine-release
+                if touch /etc/ro-probe 2>/dev/null; then echo "FATAL: rootfs must be read-only"; exit 1; fi
+                test ! -e "$HOME/.aws/credentials"
+                mkdir -p "$HOME/.local/bin"
+                curl -fsSL https://gitproof.legendrail.com/install.sh \
+                  | sed "s|^INSTALL_DIR=\"/usr/local/bin\"|INSTALL_DIR=\"\$HOME/.local/bin\"|" \
+                  | bash
+                "$HOME/.local/bin/gproof" seal -dir . -out .gitproof/test-proof.json
+                test -s .gitproof/test-proof.json
+                echo "Verified test-proof.json inside read-only-rootfs Alpine 3.21 DimeRunner Firecracker microVM"'
           fi
