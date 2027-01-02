@@ -74,7 +74,7 @@ jobs:
           curl -fsSL "https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/${ALP_ARCH}/alpine-minirootfs-3.21.3-${ALP_ARCH}.tar.gz" \
             | sudo tar -C "${WORK_ROOT}/rootfs" -xz
           sudo cp /etc/resolv.conf "${WORK_ROOT}/rootfs/etc/resolv.conf"
-          sudo chroot "${WORK_ROOT}/rootfs" /sbin/apk add --no-cache bash git curl tar ca-certificates gcompat libc6-compat util-linux-misc
+          sudo chroot "${WORK_ROOT}/rootfs" /sbin/apk add --no-cache bash git curl tar ca-certificates gcompat libc6-compat su-exec
           printf '[safe]\n\tdirectory = *\n' | sudo tee "${WORK_ROOT}/rootfs/etc/gitconfig" >/dev/null
           sudo chown -R 1001:1001 "${WORK_ROOT}/rootfs/home/runner"
 
@@ -133,7 +133,7 @@ jobs:
             sudo mount --bind "${WORK_ROOT}/work/tmp" "${WORK_ROOT}/ro/tmp"
             sudo mount --bind "${WORK_ROOT}/work/scratch" "${WORK_ROOT}/ro/scratch"
             sudo mount --bind "${GITHUB_WORKSPACE}" "${WORK_ROOT}/ro/scratch/workspace"
-            sudo chroot "${WORK_ROOT}/ro" /usr/bin/setpriv --reuid 1001 --regid 1001 --clear-groups \
+            sudo chroot "${WORK_ROOT}/ro" /sbin/su-exec 1001:1001 \
               /usr/bin/env -i HOME=/home/runner USER=runner PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
               /bin/bash -c 'set -euo pipefail
                 cd /scratch/workspace
